@@ -6,7 +6,7 @@ import subprocess
 import sys
 
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parents[1]
 SPEC = ROOT / "K210CodexDisplayHub.spec"
 APP_NAME = "K210 Codex Display Hub.app"
 

@@ -3,7 +3,7 @@
   <h1>K210 Codex Display Hub</h1>
   <p>在 K210 小屏和本机网页查看 Codex 额度、任务状态、时间与天气。</p>
   <p>
-    <img src="https://img.shields.io/badge/version-1.3.0-2ea44f" alt="版本 1.3.0" />
+    <img src="https://img.shields.io/badge/version-1.3.1-2ea44f" alt="版本 1.3.1" />
     <img src="https://img.shields.io/badge/host-macOS-000000?logo=apple" alt="上位机平台 macOS" />
     <img src="https://img.shields.io/badge/device-K210%20%2F%20CanMV-17A398" alt="K210 和 CanMV" />
   </p>
@@ -18,6 +18,7 @@ K210 Codex Display Hub 包含 macOS 上位机、网页控制台和 K210 板端�
 
 - **Codex 状态**：显示 5 小时与 7 天额度、当前任务状态和模型。任务状态根据本机日志推断，启动时恢复长会话的任务开始和模型记录，排除内部自动审核，并按任务 ID 确认完成。
 - **重置预告**：右下角模型位显示公开重置或发卡消息及倒计时；没有有效消息时恢复模型名，点击模型名或消息徽标都可查看重置信息。网页提供原帖链接和消息开关。
+- 只有日期的预告在首页显示“发卡预告／重置预告”，避免把范围起始日期当成确定日期。详情分开显示预告日期和消息源提供的模型推算时段，并标明“模型推算”；没有模型推算时保留时间未确定提示。模型时间不改变确认状态或消息过期规则。
 - **两种桌面**：在 Codex 信息页与数字时钟页之间切换；同时显示时间和天气。
 - **网页预览**：在浏览器查看并点击 K210 画面，设置串口、数据来源、时区和天气。
 - **触屏设置**：在 K210 上切换桌面、翻转屏幕、调节亮度并查看设备信息。
@@ -43,12 +44,16 @@ K210 Codex Display Hub 包含 macOS 上位机、网页控制台和 K210 板端�
 ```bash
 python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
-.venv/bin/python run.py --source demo --serial '' --open
+.venv/bin/python src/run.py --source demo --serial '' --open
 ```
 
-控制台默认地址为 <http://127.0.0.1:2100>；端口可在配置中修改。读取真实数据时运行 `.venv/bin/python run.py`。从源码启动 macOS 菜单栏应用可运行 `.venv/bin/python tray_app.py`。
+控制台默认地址为 <http://127.0.0.1:2100>；端口可在配置中修改。读取真实数据时运行 `.venv/bin/python src/run.py`。从源码启动 macOS 菜单栏应用可运行 `.venv/bin/python src/tray_app.py`。
 
 点击应用图标会启动后台并自动打开控制台；软件已运行时，再次点击会打开现有后台的控制台，不重复启动后台。开机自动启动保持后台运行，手动点击图标时再打开网页。
+
+控制台顶部的“开机自动启动”开关与菜单栏中的同名选项同步，点击即生效；隐藏菜单栏图标后也可在这里开启或关闭。此选项需要通过 macOS 菜单栏应用启动后台。
+
+控制台顶部的“退出软件”按钮可停止后台应用，隐藏菜单栏图标后仍可使用。退出后可关闭网页，重新打开应用即可恢复；更新 K210 主程序期间禁止退出。
 
 <a id="device"></a>
 
@@ -72,9 +77,9 @@ P7 是 K210 的 IO7/TX，接 HC-05 的 RX；P6 是 IO6/RX，接 HC-05 的 TX；�
 
 详情页顶部直接显示“公开确认”“发放预告”或“重置预告”，使用 25 像素标题；正文和时间使用 21 像素较粗字形，中英文数字按同一视觉基线对齐，底栏保持 15 像素。公开确认显示绿色，预告显示琥珀色，陈旧数据显示灰色，消息类型、时间和说明分三行居中。
 
-详情页大字号字形追加保存在 `font.bin` 中，不改变原有字形偏移，设备按需读取并解压，避免内嵌字形挤占 512 KB 启动堆。
+详情页大字号字形保存在 `font.bin` 中，设备按需读取并解压，避免内嵌字形挤占 512 KB 启动堆。补充字形后须配套同步 `main.py` 和 `font.bin`，避免字体索引不匹配。
 
-网页“重置消息”区域可关闭消息显示。“预览”开关可模拟预告、已确认或暂无消息，修改内容后自动生效，关闭后恢复实时画面；模拟仅影响网页，不覆盖真实消息或发送到设备。
+网页“重置消息”区域的“显示消息”控制真实消息。“预览”开关可模拟预告、已确认或暂无消息，并可单独设置模型推算的开始与结束时间。开启后，网页屏幕和消息正文使用同一份模拟内容，明确标注“模拟”，隐藏真实来源链接；关闭后隐藏模拟设置并恢复真实消息。模拟仅影响网页，不覆盖真实消息或发送到设备，重启后台后关闭。
 
 ## ⚙️ 配置与开发
 
@@ -82,12 +87,21 @@ P7 是 K210 的 IO7/TX，接 HC-05 的 RX；P6 是 IO6/RX，接 HC-05 的 TX；�
 
 使用 Codex 服务时，上位机会从 PATH、常见 CLI 安装目录及 `/Applications`、`~/Applications` 中的 ChatGPT/Codex 应用包查找 `codex`。菜单栏启动不继承终端 PATH；若使用其他安装位置，可将配置中的 `codex_bin` 设为可执行文件的绝对路径，然后重启上位机。天气与额度独立查询；天气错误会区分自动定位、城市查询和天气查询，并提示超时、DNS 或 HTTPS 等原因。
 
+目录按用途组织：
+
+```text
+src/          run.py、tray_app.py、build.py 及 bridge 后端与网页资源
+K210/         板端程序与配套字体
+tools/        字体及图标生成工具
+tests/        回归测试
+```
+
 测试与 macOS 打包：
 
 ```bash
 .venv/bin/python -m pip install -r requirements-build.txt
-.venv/bin/python -B -m unittest discover -s tests -v
-.venv/bin/python build.py
+PYTHONPATH=src .venv/bin/python -B -m unittest discover -s tests -v
+.venv/bin/python src/build.py
 ```
 
 打包结果位于 `dist/K210 Codex Display Hub.app`。修改板端字体后，可用 `.venv/bin/python tools/generate_fonts.py --check` 核对两份 K210 程序的字形。

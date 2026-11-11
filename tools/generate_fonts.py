@@ -20,14 +20,14 @@ RESET_GLYPHS = {
     '15': '发卡重置确认待定时段状态公开放预告来源消息检查尚未abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-._/',
     '18': '重置信息暂无有效消息卡即将发放已确认额度预计记录最近时间未确定日期截止大约状态由源提供等待公布仅，具体距开始小时分进入正在生0123456789/-',
     '20': '重置信息暂无有效消息卡即将发放已确认额度预计Codex 正在执行更新·请勿断电！',
-    '21': '重置卡即将发放已确认额度预计记录最近时间未确定日期截止大约状态由消息源提供等待公布仅，具体距开始小时分进入正在生暂无有效Codex 0123456789/:-?',
+    '21': '重置卡即将发放已确认额度预计记录最近时间未确定日期截止大约状态由消息源提供等待公布仅，具体距开始小时分进入正在生暂无有效Codex 0123456789/:-?告模型推算',
     '25': '公开确认发放预告重置暂无消息?',
 }
 
 
 def generate():
     manifest = json.loads(MANIFEST.read_text())
-    catalog = json.loads((ROOT / 'bridge/web/china-cities.json').read_text())
+    catalog = json.loads((ROOT / 'src/bridge/web/china-cities.json').read_text())
     city_chars = set(''.join(city['name'] for province in catalog['provinces']
                             for city in province['cities']))
     for size in ('15', '24'):
@@ -80,7 +80,7 @@ def main():
     args = parser.parse_args()
     tables = generate()
     manifest = json.loads(MANIFEST.read_text())
-    catalog = json.loads((ROOT / 'bridge/web/china-cities.json').read_text())
+    catalog = json.loads((ROOT / 'src/bridge/web/china-cities.json').read_text())
     city_chars = set(''.join(city['name'] for province in catalog['provinces']
                             for city in province['cities']))
     banks, font_data = [], bytearray()

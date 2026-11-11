@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const html = fs.readFileSync(path.join(__dirname, '../bridge/web/index.html'), 'utf8');
+const html = fs.readFileSync(path.join(__dirname, '../src/bridge/web/index.html'), 'utf8');
 const elements = new Map();
 const element = id => {
   if (!elements.has(id)) elements.set(id, {value: '', textContent: '', style: {}});
@@ -13,7 +13,7 @@ element('program-path').value = '/test/main.py';
 const calls = [];
 const context = vm.createContext({$: element, programUpdating: false, programStatus: 'idle',
   programUpdateSupported: false, serialConnected: true, selectedProgramFile: null,
-  pending: false, syncing: false, frameVersion: 'old', activeSerialPort: 'fake',
+  pending: false, syncing: false, appQuitting: false, frameVersion: 'old', activeSerialPort: 'fake',
   document: {hidden: false},
   AbortSignal, URLSearchParams, setTimeout() {}, loadPorts() {}, setConnectionStatus() {},
   apply() { calls.push('full-state'); },

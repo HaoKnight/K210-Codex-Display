@@ -36,7 +36,7 @@ if frozen == '1':
     sys.stdin = sys.stdout = None
 runpy.run_path(path, run_name='__main__')
 '''
-        path = str(Path(__file__).resolve().parents[1] / 'tray_app.py')
+        path = str(Path(__file__).resolve().parents[1] / 'src/tray_app.py')
         for flag in ('--bluetooth-serial', '--bluetooth-pair', '--bluetooth-select'):
             for frozen in ('0', '1'):
                 with self.subTest(flag=flag, frozen=frozen):
@@ -127,6 +127,70 @@ runpy.run_path(path, run_name='__main__')
             data = plistlib.loads(tray_app.LAUNCH_AGENT.read_bytes())
             self.assertEqual(data["ProgramArguments"], ["/Applications/Hub", "--background"])
             self.assertEqual(sender.state, 1)
+
+    def test_web_runtime_and_menu_share_login_agent_with_hidden_icon(self):
+        with tempfile.TemporaryDirectory() as directory, \
+             patch.object(tray_app, "LAUNCH_AGENT", Path(directory) / "agent.plist"), \
+             patch.object(tray_app, "launch_arguments", return_value=["/Applications/Hub"]), \
+             patch.object(tray_app, "create_runtime") as create:
+            bridge, server = Mock(), Mock()
+            create.return_value = bridge, server, "http://127.0.0.1:2100"
+            runtime = tray_app.HubRuntime()
+            self.assertFalse(runtime.bridge.get_launch_at_login())
+            self.assertTrue(runtime.bridge.set_launch_at_login(True))
+            app = Mock(runtime=runtime)
+            app.action_results.empty.return_value = True
+            app.state.return_value = {"serial": {"connected": False, "open": False}}
+            app._nsapp.nsstatusitem.isVisible.return_value = False
+            tray_app.MenuBarApp.refresh_status(app, None)
+            self.assertEqual(app.login_item.state, 1)
+            tray_app.MenuBarApp.toggle_login(app, app.login_item)
+            self.assertEqual(app.login_item.state, 0)
+            self.assertFalse(runtime.bridge.get_launch_at_login())
+            self.assertFalse(runtime.bridge.set_launch_at_login(False))
+            app._nsapp.nsstatusitem.setVisible_.assert_not_called()
+
+    def test_login_agent_write_failure_preserves_previous_setting(self):
+        with tempfile.TemporaryDirectory() as directory, \
+             patch.object(tray_app, "LAUNCH_AGENT", Path(directory) / "agent.plist"), \
+             patch.object(tray_app, "launch_arguments", return_value=["/Applications/Hub"]):
+            tray_app.set_launch_at_login(True)
+            previous = tray_app.LAUNCH_AGENT.read_bytes()
+            with patch.object(tray_app.os, "replace", side_effect=PermissionError("read-only")), \
+                 self.assertRaises(PermissionError):
+                tray_app.set_launch_at_login(True)
+            self.assertEqual(tray_app.LAUNCH_AGENT.read_bytes(), previous)
+            for value in ("false", 0, None):
+                with self.subTest(value=value), self.assertRaises(ValueError):
+                    tray_app.set_launch_at_login(value)
+
+    def test_web_quit_uses_main_thread_and_existing_cleanup(self):
+        app = Mock()
+        with patch.object(tray_app.AppHelper, "callAfter") as dispatch, \
+             patch.object(tray_app.fcntl, "flock") as unlock, \
+             patch.object(tray_app.rumps, "quit_application") as quit_application:
+            tray_app.MenuBarApp.request_quit(app)
+            dispatch.assert_called_once_with(app.quit_app, None)
+            app.runtime.stop.assert_not_called()
+            tray_app.MenuBarApp.quit_app(app, None)
+            app.runtime.bridge.prepare_quit.assert_called_once_with()
+            app.timer.stop.assert_called_once_with()
+            app.runtime.stop.assert_called_once_with()
+            unlock.assert_called_once_with(app.lock_file, tray_app.fcntl.LOCK_UN)
+            app.lock_file.close.assert_called_once_with()
+            quit_application.assert_called_once_with()
+
+    def test_quit_during_device_update_keeps_application_running(self):
+        app = Mock()
+        app.runtime.bridge.prepare_quit.side_effect = RuntimeError("正在更新 K210")
+        with patch.object(tray_app.rumps, "alert") as alert, \
+             patch.object(tray_app.rumps, "quit_application") as quit_application:
+            tray_app.MenuBarApp.quit_app(app, None)
+            alert.assert_called_once_with("暂时无法退出", "正在更新 K210")
+            app.timer.stop.assert_not_called()
+            app.runtime.stop.assert_not_called()
+            app.lock_file.close.assert_not_called()
+            quit_application.assert_not_called()
 
 
 if __name__ == "__main__":

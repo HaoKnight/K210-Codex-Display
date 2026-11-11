@@ -139,6 +139,7 @@ input:focus,select:focus{border-color:var(--amber);box-shadow:0 0 0 1px var(--am
 .menu-bar-toggle{display:inline-flex;align-items:center;gap:10px;white-space:nowrap;padding:5px 10px}
 .menu-bar-toggle .switch{display:block;flex:0 0 42px}
 .menu-bar-toggle .switch input:focus-visible+.slider{outline:2px solid var(--blue);outline-offset:3px}
+.menu-bar-toggle .switch input:disabled+.slider{opacity:.55;cursor:not-allowed}
 .form-foot{align-items:stretch;flex-direction:column;gap:12px;padding-top:2px}
 .facts{display:flex;flex-direction:column;background:none;border:0;border-radius:0;gap:0}
 .fact{background:none;border-bottom:1px solid #30363b;padding:10px 0;justify-content:space-between;gap:12px;min-height:38px}
@@ -152,6 +153,7 @@ input:focus,select:focus{border-color:var(--amber);box-shadow:0 0 0 1px var(--am
 .right-column{grid-column:3;grid-row:1 / 3;display:flex;flex-direction:column;align-self:start;gap:12px;min-width:0}
 .right-column>.panel{height:auto}
 .error,.offline{border-radius:3px}
+.offline{line-height:1.6}
 .packet-view{margin:0;display:block}
 .packet-title{cursor:pointer;margin:0;color:var(--muted);padding:4px 0}
 pre#packet{margin-top:12px;min-height:0;max-height:none;overflow:visible;white-space:pre-wrap;overflow-wrap:anywhere;color:#b8c8c0}
@@ -186,7 +188,9 @@ pre#packet{margin-top:12px;min-height:0;max-height:none;overflow:visible;white-s
 .reset-links{display:flex;align-items:center;gap:24px;margin-top:14px;padding-top:12px;border-top:1px solid var(--line);font-size:14px;line-height:1.5;white-space:nowrap}
 .reset-links a{color:#409eff;font-weight:550;text-underline-offset:3px}
 .reset-links span{color:var(--muted);font-size:12px}
-.reset-links [hidden]{display:none}
+.reset-links[hidden],.reset-links [hidden]{display:none}
+#reset-context{margin:0 0 12px}
+#reset-preview-estimate{width:auto;margin:0 8px 0 0}
 .reset-check,.reset-empty{font-size:12px;color:var(--muted);line-height:1.6;margin:10px 0 0}
 .reset-warning{font-size:12px;color:var(--amber);line-height:1.6;margin-top:10px}
 .reset-preview-controls{margin-top:16px;padding-top:12px;border-top:1px solid var(--line)}
@@ -195,7 +199,7 @@ pre#packet{margin-top:12px;min-height:0;max-height:none;overflow:visible;white-s
 .reset-preview-form [hidden]{display:none}
 @media(max-width:480px){.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.reset-preview-form{grid-template-columns:minmax(0,1fr)}}
 </style>
-<header><div class="brand"><h1>K210 Codex Display Hub</h1><span class="app-version" title="上位机版本">v1.3.0</span></div><div class="head-actions"><label class="ghost menu-bar-toggle" for="cfg-menu-bar"><span>显示菜单栏图标</span><span class="switch"><input id="cfg-menu-bar" type="checkbox" role="switch" checked disabled><span class="slider"></span></span></label><button type="button" class="ghost" id="refresh">刷新</button><button type="button" class="primary" id="sync">立即同步</button></div></header>
+<header><div class="brand"><h1>K210 Codex Display Hub</h1><span class="app-version" title="上位机版本">v1.3.1</span><button type="button" class="ghost" id="quit">退出软件</button></div><div class="head-actions"><label class="ghost menu-bar-toggle" for="cfg-login"><span>开机自动启动</span><span class="switch"><input id="cfg-login" type="checkbox" role="switch" disabled><span class="slider"></span></span></label><label class="ghost menu-bar-toggle" for="cfg-menu-bar"><span>显示菜单栏图标</span><span class="switch"><input id="cfg-menu-bar" type="checkbox" role="switch" checked disabled><span class="slider"></span></span></label><button type="button" class="ghost" id="refresh">刷新</button><button type="button" class="primary" id="sync">立即同步</button></div></header>
 <div class="offline" id="offline">上位机服务已断开，当前保留最后收到的画面。</div>
 <main class="dashboard">
   <section class="panel preview-panel">
@@ -254,15 +258,18 @@ pre#packet{margin-top:12px;min-height:0;max-height:none;overflow:visible;white-s
   <section class="panel diagnostic-panel">
     <section class="reset-news" aria-label="Codex 公开重置消息">
       <div class="panel-title"><h2>重置消息</h2><div class="reset-toggles"><label class="reset-toggle" for="reset-preview-enabled">预览<span class="switch"><input id="reset-preview-enabled" type="checkbox" role="switch" disabled><span class="slider"></span></span></label><label class="reset-toggle" for="cfg-reset-news">显示消息<span class="switch"><input id="cfg-reset-news" type="checkbox" role="switch" checked disabled><span class="slider"></span></span></label></div></div>
+      <p class="reset-check" id="reset-context">真实消息 · 来自 AI Hot News</p>
       <div id="reset-body" hidden>
         <h3 id="reset-title"></h3>
         <p class="reset-timing" id="reset-timing"></p>
         <p class="reset-relative amber" id="reset-relative"></p>
+        <p class="reset-timing amber" id="reset-estimate" hidden></p>
+        <p class="reset-check" id="reset-estimate-reason" hidden></p>
         <p class="reset-post" id="reset-post"></p>
       </div>
       <p class="reset-empty" id="reset-empty" role="status">正在检查重置消息…</p>
       <p class="reset-warning" id="reset-warning" role="status" hidden></p>
-      <div class="reset-links" aria-label="项目地址与原始来源">
+      <div class="reset-links" id="reset-links" aria-label="项目地址与原始来源">
         <a id="reset-source" href="https://aihot.news/codex-reset" target="_blank" rel="noopener noreferrer">AI Hot News</a>
         <a id="reset-original" target="_blank" rel="noopener noreferrer" hidden>打开原帖 (X)</a><span id="reset-no-original">暂无原帖</span>
       </div>
@@ -270,12 +277,15 @@ pre#packet{margin-top:12px;min-height:0;max-height:none;overflow:visible;white-s
         <details id="reset-preview-settings">
           <summary class="packet-title">模拟内容设置</summary>
           <form class="reset-preview-form" id="reset-preview-form">
-          <p class="hint">打开预览后持续模拟，修改内容自动生效；关闭后恢复实时画面。仅影响网页屏幕，重启后台后关闭。</p>
-          <div class="field"><label for="reset-preview-state">显示状态</label><select id="reset-preview-state"><option value="announced">预告倒计时</option><option value="confirmed">已确认</option><option value="empty">暂无消息</option></select></div>
+          <p class="hint">打开后，网页屏幕与上方消息区显示同一份模拟内容；修改自动生效，关闭后恢复真实消息。实体屏不受影响，重启后台后关闭。</p>
+          <div class="field"><label for="reset-preview-state">显示状态</label><select id="reset-preview-state"><option value="announced">预告</option><option value="confirmed">已确认</option><option value="empty">暂无消息</option></select></div>
           <div class="field" id="reset-preview-type-field"><label for="reset-preview-type">消息类型</label><select id="reset-preview-type"><option value="reset_credit">重置卡发放</option><option value="direct_reset">额度重置</option></select></div>
           <div class="field full" id="reset-preview-precision-field"><label for="reset-preview-precision">时间精度</label><select id="reset-preview-precision"><option value="window">预计时间区间</option><option value="exact">具体时刻</option><option value="approximate">大约时间</option><option value="deadline">截止时间</option><option value="date">只有日期</option><option value="none">时间未定</option></select></div>
           <div class="field" id="reset-preview-from-field"><label for="reset-preview-from" id="reset-preview-from-label">预计开始</label><input id="reset-preview-from" type="datetime-local" required></div>
           <div class="field" id="reset-preview-through-field"><label for="reset-preview-through" id="reset-preview-through-label">预计结束</label><input id="reset-preview-through" type="datetime-local" required></div>
+          <div class="field full" id="reset-preview-estimate-field"><label for="reset-preview-estimate"><input id="reset-preview-estimate" type="checkbox">包含模型推算时段</label><p class="hint">与预告日期分别显示；不会改变确认状态或自动确认发放。</p></div>
+          <div class="field" id="reset-preview-estimate-from-field"><label for="reset-preview-estimate-from">模型预计开始</label><input id="reset-preview-estimate-from" type="datetime-local" disabled></div>
+          <div class="field" id="reset-preview-estimate-through-field"><label for="reset-preview-estimate-through">模型预计结束</label><input id="reset-preview-estimate-through" type="datetime-local" disabled></div>
           <p class="hint" id="reset-preview-zone"></p>
           </form>
         </details>
@@ -319,15 +329,16 @@ function applyProgramState(s){
   programStatus=update.status;
   if(s.serial)programUpdateSupported=s.serial.device_program_update===1;
   const connected=s.serial?s.serial.connected:serialConnected,busy=programUpdating||programBusy(programStatus),ready=!!(selectedProgramFile||$('program-path').value.trim());
+  $('quit').disabled=busy||appQuitting;
   button.disabled=busy||!connected||!programUpdateSupported||!ready;
   button.textContent=update.status==='restarting'?'等待重启…':busy&&update.progress?`更新中 ${update.progress}%`:busy?'正在准备…':'更新 main.py';
   $('program-progress').textContent=update.status==='failed'?'更新失败':update.status==='success'?'更新成功':update.status==='restarting'?'等待重启':busy?`${update.progress||0}%`:!connected?'等待设备':!programUpdateSupported?'需要初始化':'可更新';
   $('program-status').textContent=['success','restarting','failed'].includes(update.status)?update.message:!connected?'连接设备后可更新 main.py':!programUpdateSupported?'请先用 CanMV IDE 写入本次新版 main.py':update.message;
 }
-function apply(s){const p=s.packet;previewPage=s.serial.device_page||'dashboard';latestWeatherCity=s.weather_city||p.city;if(!configDirty&&$('cfg-weather').checked)setWeatherCity(latestWeatherCity);if(s.frame){lastFrame=s.frame;paint(s.frame);frameVersion=s.frame_version||'';}setFlip(p.flip);applyMenuBarVisibility(s);$('offline').style.display='none';$('mode').textContent=p.demo?'演示模式':`${sourceName[s.source_mode]||s.source_mode} · 实时`;$('time').textContent=new Date().toLocaleTimeString('zh-CN',{hour12:false});$('q5').textContent=percent(p.q5);$('q7').textContent=percent(p.q7);$('task').textContent=p.status==='RUNNING'&&s.activity?.running_count>1?`RUNNING × ${s.activity.running_count}`:p.status;$('task').className=p.status==='DONE'?'green':p.status==='RUNNING'?'blue':p.status==='IDLE'?'muted':'amber';$('temperature').textContent=p.temp==null?'--':`${Math.round(p.temp)} °C · ${p.condition}`;$('serial').textContent=s.serial.connected?'已收到设备确认':s.serial.open?'已打开，等待确认':s.serial.port==='未选择（仅预览）'?'仅网页预览':'等待连接';$('serial').className=s.serial.connected?'green':'amber';$('port').textContent=s.serial.port;activeSerialPort=s.serial.port==='未选择（仅预览）'?'':s.serial.port;serialConnected=!!s.serial.connected;serialOpen=!!s.serial.open;syncConnectButton();updateConnectionStatus(s);$('model').textContent=p.model||'--';$('updated').textContent=date(s.quota_updated_at)+(p.stale?' · 已过期':'');$('weather-at').textContent=date(s.weather_updated_at);$('time-sync').textContent=s.serial.time_sync_at?date(s.serial.time_sync_at):s.serial.open?'等待 K210 确认':'尚未连接';$('packet').textContent=JSON.stringify(p,null,2);$('errors').textContent=s.errors.join('\n');$('errors').classList.toggle('hidden',!s.errors.length);applyProgramState(s);applySyncResults(s.sync);applyResetNews(s)}
+function apply(s){const p=s.packet;previewPage=s.serial.device_page||'dashboard';latestWeatherCity=s.weather_city||p.city;if(!configDirty&&$('cfg-weather').checked)setWeatherCity(latestWeatherCity);if(s.frame){lastFrame=s.frame;paint(s.frame);frameVersion=s.frame_version||'';}setFlip(p.flip);applyMenuBarVisibility(s);applyLaunchAtLogin(s);$('offline').style.display='none';$('mode').textContent=p.demo?'演示模式':`${sourceName[s.source_mode]||s.source_mode} · 实时`;$('time').textContent=new Date().toLocaleTimeString('zh-CN',{hour12:false});$('q5').textContent=percent(p.q5);$('q7').textContent=percent(p.q7);$('task').textContent=p.status==='RUNNING'&&s.activity?.running_count>1?`RUNNING × ${s.activity.running_count}`:p.status;$('task').className=p.status==='DONE'?'green':p.status==='RUNNING'?'blue':p.status==='IDLE'?'muted':'amber';$('temperature').textContent=p.temp==null?'--':`${Math.round(p.temp)} °C · ${p.condition}`;$('serial').textContent=s.serial.connected?'已收到设备确认':s.serial.open?'已打开，等待确认':s.serial.port==='未选择（仅预览）'?'仅网页预览':'等待连接';$('serial').className=s.serial.connected?'green':'amber';$('port').textContent=s.serial.port;activeSerialPort=s.serial.port==='未选择（仅预览）'?'':s.serial.port;serialConnected=!!s.serial.connected;serialOpen=!!s.serial.open;syncConnectButton();updateConnectionStatus(s);$('model').textContent=p.model||'--';$('updated').textContent=date(s.quota_updated_at)+(p.stale?' · 已过期':'');$('weather-at').textContent=date(s.weather_updated_at);$('time-sync').textContent=s.serial.time_sync_at?date(s.serial.time_sync_at):s.serial.open?'等待 K210 确认':'尚未连接';$('packet').textContent=JSON.stringify(p,null,2);$('errors').textContent=s.errors.join('\n');$('errors').classList.toggle('hidden',!s.errors.length);applyProgramState(s);applySyncResults(s.sync);applyResetNews(s)}
 function applySyncResults(sync){const el=$('sync-results'),details=$('sync-details');details.classList.toggle('hidden',!sync);if(!sync)return;$('sync-summary').textContent=sync.ok?'最近同步：已完成 · 点击查看':'最近同步：部分失败 · 点击查看';if(lastSyncAt!==sync.at){details.open=!sync.ok;lastSyncAt=sync.at;}const names={quota:'额度',weather:'天气',reset:'重置消息',logs:'日志',clock:'校时'};el.textContent=Object.entries(sync.results).map(([key,r])=>`${r.status==='ok'?'✓':r.status==='failed'?'!':'—'} ${names[key]}：${r.message}`).join('\n')}
 async function update(){
-  if(pending||syncing&&!programUpdating&&!programBusy(programStatus))return;
+  if(appQuitting||pending||syncing&&!programUpdating&&!programBusy(programStatus))return;
   pending=true;
   const progressOnly=programUpdating||programBusy(programStatus);
   try{
@@ -335,10 +346,11 @@ async function update(){
     const r=await fetch(url,{signal:AbortSignal.timeout(5000)});
     if(!r.ok)throw Error(r.status);
     const state=await r.json();
+    if(appQuitting)return;
     if(progressOnly){applyProgramState(state);if(!programUpdating&&!programBusy(programStatus)){frameVersion='';loadPorts(activeSerialPort)}}
     else apply(state);
     $('health').textContent=progressOnly?'正在更新 K210…':'刚刚更新';
-  }catch(e){setConnectionStatus(false);$('offline').style.display='block';$('health').textContent='连接中断'}
+  }catch(e){if(!appQuitting){setConnectionStatus(false);$('offline').style.display='block';$('health').textContent='连接中断'}}
   finally{pending=false}
 }
 let resetSaving=false;
@@ -348,11 +360,14 @@ function resetTime(value,offset,dayOnly=false){
 }
 function applyResetNews(s){
   applyResetPreview(s);
-  const news=s.reset_news||{enabled:false},event=news.event,enabled=news.enabled!==false,p=s.packet,offset=p.offset;
-  if(!resetSaving){$('cfg-reset-news').checked=enabled;$('cfg-reset-news').disabled=false}
+  const live=s.reset_news||{enabled:false},preview=s.reset_preview||{mode:'live'},simulating=preview.mode!=='live';
+  const news=simulating?{enabled:true,event:preview.event}:live,event=news.event,enabled=news.enabled!==false,p=s.packet,offset=p.offset;
+  if(!resetSaving){$('cfg-reset-news').checked=live.enabled!==false;$('cfg-reset-news').disabled=false}
+  $('reset-context').textContent=simulating?'模拟内容 · 仅影响网页，实体屏继续使用真实消息':p.demo?'演示消息 · 非真实发放':'真实消息 · 来自 AI Hot News';
+  $('reset-links').hidden=simulating;
   $('reset-body').hidden=!enabled||!event;
   $('reset-empty').hidden=enabled&&!!event;
-  $('reset-empty').textContent=!enabled?'重置消息已关闭':news.error?'尚未获得有效的重置消息':'暂无有效的重置预告或确认消息';
+  $('reset-empty').textContent=simulating?'模拟：暂无消息':!enabled?'重置消息已关闭':news.error?'尚未获得有效的重置消息':'暂无有效的重置预告或确认消息';
   const retry=news.error&&news.retry_at>p.ts?'；'+resetTime(news.retry_at,offset)+' 后可重试':'';
   const warning=enabled?(news.error||(news.stale?'消息可能已过期，仍按最近预告计算时间':''))+retry:'';
   $('reset-warning').textContent=warning;$('reset-warning').hidden=!warning;
@@ -363,18 +378,23 @@ function applyResetNews(s){
   else{$('reset-original').removeAttribute('href');$('reset-original').removeAttribute('title')}
   if(!enabled||!event)return;
   const confirmed=event.status==='confirmed',credit=event.type==='reset_credit';
-  $('reset-title').textContent=(credit?'重置卡发放':'额度重置')+' · '+(confirmed?'公开确认':'预告')+(p.demo?' · 演示':'');
+  $('reset-title').textContent=(credit?'重置卡发放':'额度重置')+' · '+(confirmed?'公开确认':'预告')+(simulating?' · 模拟':p.demo?' · 演示':'');
   let timing='时间未确定',relative='等待消息源公布时间';
   if(confirmed){timing=event.confirmed_at?`确认消息记录于 ${resetTime(event.confirmed_at,offset)}`:'最近已确认';relative='确认状态由消息源提供'}
   else if(event.from!=null){
     const start=resetTime(event.from,offset),end=resetTime(event.through,offset),precision=event.precision;
-    if(precision==='date'){timing=`预计日期 ${resetTime(event.from,offset,true)}`;const last=resetTime(event.through,offset,true);if(last!==resetTime(event.from,offset,true))timing+=' 至 '+last;relative='仅公布日期，具体时刻未确定'}
+    if(precision==='date'){timing=`预告日期 ${resetTime(event.from,offset,true)}`;const last=resetTime(event.through,offset,true);if(last!==resetTime(event.from,offset,true))timing+=' 至 '+last;relative='仅公布日期，具体时刻未确定'}
     else{
       const target=precision==='deadline'?event.through:event.from,mins=Math.max(0,Math.ceil((target-p.ts)/60)),hours=Math.floor(mins/60),duration=hours?`${hours}小时${mins%60}分`:`${mins}分`;
       timing=precision==='deadline'?`预计于 ${end} 前完成`:precision==='exact'?`预计 ${start}`:precision==='approximate'&&event.from===event.through?`预计 ${start} 左右`:`预计 ${start} 至 ${end}`;
       relative=precision!=='deadline'&&p.ts>=event.from?(precision==='exact'?'预计正在发生':'已进入预计发放时段'):(precision==='deadline'?'距预计截止 ': '距预计开始 ')+duration;
     }
   }
+  const estimated=!confirmed&&event.estimate_from!=null&&event.estimate_through!=null;
+  $('reset-estimate').hidden=!estimated;$('reset-estimate-reason').hidden=!estimated;
+  $('reset-estimate').textContent=estimated?`模型预计时段 ${resetTime(event.estimate_from,offset)} 至 ${resetTime(event.estimate_through,offset)}`:'';
+  $('reset-estimate-reason').textContent=estimated?(event.estimate_reason||'模型推算，仅供参考。'):'';
+  if(estimated)relative=simulating?'以下为模拟的模型推算时段':'原帖未明确具体时刻；以下为模型推算';
   $('reset-timing').textContent=timing;$('reset-relative').textContent=relative;$('reset-relative').className='reset-relative '+(confirmed?'green':'amber');
   $('reset-post').textContent=event.text||'';$('reset-post').hidden=!event.text;
 }
@@ -388,10 +408,10 @@ function previewDateInput(timestamp){return new Date((timestamp+resetPreviewOffs
 function previewTimestamp(value){return Math.floor(Date.parse(value+'Z')/1000)-resetPreviewOffset*60}
 function syncResetPreviewFields(){
   const mode=$('reset-preview-state').value,precision=$('reset-preview-precision').value;
-  const announced=mode==='announced',scheduled=precision!=='none';
-  for(const [name,visible] of [['type',mode!=='empty'],['precision',announced],['from',mode==='confirmed'||announced&&scheduled],['through',announced&&['window','approximate','date'].includes(precision)]]){
+  const announced=mode==='announced',scheduled=precision!=='none',estimated=announced&&$('reset-preview-estimate').checked;
+  for(const [name,visible] of [['type',mode!=='empty'],['precision',announced],['from',mode==='confirmed'||announced&&scheduled],['through',announced&&['window','approximate','date'].includes(precision)],['estimate',announced],['estimate-from',estimated],['estimate-through',estimated]]){
     const field=$(`reset-preview-${name}-field`);field.hidden=!visible;
-    for(const control of field.querySelectorAll('input,select')){control.disabled=resetPreviewSaving||!visible;if(control.tagName==='INPUT')control.required=visible}
+    for(const control of field.querySelectorAll('input,select')){control.disabled=resetPreviewSaving||!visible;if(control.type==='datetime-local')control.required=visible}
   }
   $('reset-preview-from-label').textContent=mode==='confirmed'?'确认时间':precision==='deadline'?'预计截止':precision==='date'?'预计日期开始':'预计开始';
   $('reset-preview-through-label').textContent=precision==='date'?'预计日期结束':'预计结束';
@@ -414,9 +434,14 @@ function applyResetPreview(s){
       $('reset-preview-type').value=event.type;$('reset-preview-precision').value=event.precision||'none';
       if(event.confirmed_at||event.from)$('reset-preview-from').value=previewDateInput(event.confirmed_at||event.from);
       if(event.through)$('reset-preview-through').value=previewDateInput(event.through);
+      $('reset-preview-estimate').checked=event.estimate_from!=null;
+      if(event.estimate_from!=null)$('reset-preview-estimate-from').value=previewDateInput(event.estimate_from);
+      if(event.estimate_through!=null)$('reset-preview-estimate-through').value=previewDateInput(event.estimate_through);
     }
     if(!$('reset-preview-from').value)$('reset-preview-from').value=previewDateInput(s.packet.ts+3600);
     if(!$('reset-preview-through').value)$('reset-preview-through').value=previewDateInput(s.packet.ts+7200);
+    if(!$('reset-preview-estimate-from').value)$('reset-preview-estimate-from').value=previewDateInput(s.packet.ts+3600);
+    if(!$('reset-preview-estimate-through').value)$('reset-preview-estimate-through').value=previewDateInput(s.packet.ts+7200);
     $('reset-preview-status').textContent=resetPreviewActive?'预览已开启 · 主页和详情页持续显示模拟消息':'预览已关闭 · 当前显示实时画面';
   }
   syncResetPreviewFields();
@@ -445,6 +470,10 @@ function updateResetPreview(){
     const precision=$('reset-preview-precision').value,start=precision==='none'?null:previewTimestamp($('reset-preview-from').value);
     payload.precision=precision==='none'?null:precision;payload.from=start;
     payload.through=['window','approximate','date'].includes(precision)?previewTimestamp($('reset-preview-through').value):start;
+    if($('reset-preview-estimate').checked){
+      payload.estimate_from=previewTimestamp($('reset-preview-estimate-from').value);
+      payload.estimate_through=previewTimestamp($('reset-preview-estimate-through').value);
+    }
   }
   postResetPreview(payload);
 }
@@ -585,10 +614,32 @@ $('refresh-location').onclick=async()=>{
   }catch(err){$('save-status').textContent='位置刷新失败：'+err.message}
   finally{locationRefreshing=false;button.removeAttribute('aria-busy');locationChanged()}
 };
-async function loadConfig(){try{const r=await fetch('/api/config');if(!r.ok)throw Error(r.status);const c=await r.json();await loadCities();activeSerialPort=c.serial_port;$('cfg-source').value=c.source;$('cfg-connection').value=c.baudrate===9600?'bluetooth':'usb';serialChoiceEdited=false;setTimezone(c.utc_offset_minutes);$('cfg-weather').checked=c.weather.auto_location;$('cfg-menu-bar').checked=c.show_menu_bar_icon!==false;$('cfg-menu-bar').disabled=false;locationChanged();setWeatherCity($('cfg-weather').checked&&latestWeatherCity?latestWeatherCity:c.weather.city);await loadPorts(c.serial_port);sourceChanged();syncConnectButton();setFlip(c.flip);$('save-status').textContent='配置已载入';configDirty=false}catch(e){$('save-status').textContent='配置载入失败'}}
+async function loadConfig(){try{const r=await fetch('/api/config');if(!r.ok)throw Error(r.status);const c=await r.json();await loadCities();activeSerialPort=c.serial_port;$('cfg-source').value=c.source;$('cfg-connection').value=c.baudrate===9600?'bluetooth':'usb';serialChoiceEdited=false;setTimezone(c.utc_offset_minutes);$('cfg-weather').checked=c.weather.auto_location;$('cfg-menu-bar').checked=c.show_menu_bar_icon!==false;$('cfg-menu-bar').disabled=false;applyLaunchAtLogin(c);locationChanged();setWeatherCity($('cfg-weather').checked&&latestWeatherCity?latestWeatherCity:c.weather.city);await loadPorts(c.serial_port);sourceChanged();syncConnectButton();setFlip(c.flip);$('save-status').textContent='配置已载入';configDirty=false}catch(e){$('save-status').textContent='配置载入失败'}}
 $('settings').addEventListener('input',e=>{if(e.target.id==='cfg-menu-bar')return;$('save-status').textContent='有未保存的更改';configDirty=true});$('cfg-source').addEventListener('change',sourceChanged);$('cfg-connection').addEventListener('change',()=>{serialChoiceEdited=true;loadPorts('')});$('cfg-serial').addEventListener('change',()=>{serialChoiceEdited=true;syncConnectButton()});$('reload-ports').onclick=()=>loadPorts();async function pickBluetooth(action){const button=$(action==='pair'?'pair-bluetooth':'select-bluetooth');button.disabled=true;$('save-status').textContent=action==='pair'?'正在查找新蓝牙设备，请在弹出的窗口中完成配对…':'正在查找附近的蓝牙设备…';try{const r=await fetch('/api/bluetooth/'+action,{method:'POST',signal:AbortSignal.timeout(330000)}),result=await r.json();if(!r.ok||!result.ok){if(result.cancelled){$('save-status').textContent='已取消选择';return}throw Error(result.error||'蓝牙设备选择失败')}pairedDevice=result.device;await loadPorts('bt:'+pairedDevice.address);$('save-status').textContent=`已选择 ${pairedDevice.name}，点击连接`;syncConnectButton()}catch(err){$('save-status').textContent='蓝牙设备选择失败：'+err.message}finally{button.disabled=false}}$('pair-bluetooth').onclick=()=>pickBluetooth('pair');$('select-bluetooth').onclick=()=>pickBluetooth('select');$('refresh').onclick=()=>window.location.reload();$('sync').onclick=syncNow;$('update-program').onclick=updateProgram;$('choose-program').onclick=()=>$('program-file').click();$('default-program').onclick=useDefaultProgram;$('program-file').onchange=()=>{const file=$('program-file').files[0];if(!file)return;if(!file.name.toLowerCase().endsWith('.py')){$('program-status').textContent='请选择 .py 主程序文件';$('program-file').value='';return}selectedProgramFile=file;programPathDirty=false;$('program-path').value=`已选择文件：${file.name}`;$('program-status').textContent=`已选择 ${file.name} · ${(file.size/1024).toFixed(1)} KB`;update()};$('program-path').addEventListener('input',()=>{selectedProgramFile=null;programPathDirty=true;$('program-file').value='';$('program-status').textContent='将从此路径读取主程序';update()});
 screen.addEventListener('click',touchPreview);
 async function postConfig(payload){const r=await fetch('/api/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)}),result=await r.json();if(!r.ok)throw Error(result.error||'保存失败');return result}
+let launchAtLoginSaving=false;
+function applyLaunchAtLogin(s){
+  if(launchAtLoginSaving)return;
+  const toggle=$('cfg-login'),available=typeof s.launch_at_login==='boolean';
+  toggle.disabled=!available;
+  toggle.checked=available&&s.launch_at_login;
+  toggle.title=available?'登录 macOS 时在后台启动':'请通过 macOS 菜单栏应用启动，以设置开机自启动';
+}
+$('cfg-login').addEventListener('change',async()=>{
+  const toggle=$('cfg-login'),enabled=toggle.checked;
+  launchAtLoginSaving=true;toggle.disabled=true;
+  $('save-status').textContent='正在保存开机自启动设置…';
+  try{
+    const r=await fetch('/api/launch-at-login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled})}),result=await r.json();
+    if(!r.ok||!result.ok)throw Error(result.error||'保存失败');
+    toggle.checked=result.launch_at_login;
+    $('save-status').textContent=(toggle.checked?'开机自启动已开启':'开机自启动已关闭')+(configDirty?' · 其他更改尚未保存':'');
+  }catch(err){
+    toggle.checked=!enabled;
+    $('save-status').textContent='开机自启动设置失败：'+err.message;
+  }finally{launchAtLoginSaving=false;toggle.disabled=false}
+});
 function applyMenuBarVisibility(s){
   const toggle=$('cfg-menu-bar');
   if(typeof s.show_menu_bar_icon!=='boolean'||toggle.disabled||toggle.checked===s.show_menu_bar_icon)return;
@@ -612,7 +663,26 @@ async function connectBluetooth(){const address=selectedBluetoothAddress();if(!a
 $('connect-port').onclick=async()=>{const button=$('connect-port'),selected=$('cfg-serial').value,disconnect=!!activeSerialPort&&(serialConnected||serialOpen)&&(!selected||selected===activeSerialPort);if(!selected&&!disconnect){$('save-status').textContent='请先选择设备';return}connectionBusy=true;button.disabled=true;$('save-status').textContent=disconnect?'正在断开…':'正在连接…';try{if(disconnect){await postConfig({serial_port:'',baudrate:connectionBaud()});activeSerialPort='';serialConnected=false;serialOpen=false;connectionPending=false;const option=$('cfg-serial').selectedOptions[0];if(option?.dataset.address){pairedDevice={address:option.dataset.address,name:option.dataset.name||pairedDevice?.name||option.textContent.split(' · ')[0]};option.textContent=option.textContent.replace(' · 已连接',' · 待连接')}}else if($('cfg-connection').value==='bluetooth'){await connectBluetooth()}else{await postConfig({serial_port:selected,baudrate:115200});activeSerialPort=selected;connectionPending=true;connectionStartedAt=Date.now()}serialChoiceEdited=false;$('save-status').textContent=disconnect?'已断开，可再次点击连接':'已发起连接，等待 K210 确认';await update()}catch(err){connectionPending=false;$('save-status').textContent=err.message}finally{connectionBusy=false;syncConnectButton()}};
 $('settings').onsubmit=async e=>{e.preventDefault();if(!$('cfg-weather').checked&&!cityButtons.has($('cfg-city').value)){$('save-status').textContent='请先选择城市';$('city-picker-toggle').focus();return}const button=$('save');button.disabled=true;$('save-status').textContent='正在保存…';try{const mode=$('cfg-connection').value,selected=$('cfg-serial').value;let port=serialChoiceEdited?selected:activeSerialPort;if(mode==='bluetooth'&&selected&&(serialChoiceEdited||selected!==activeSerialPort))port=await connectBluetooth();else if(mode==='bluetooth'&&serialChoiceEdited&&port&&!selected)throw Error('请先选择蓝牙设备');const payload={source:$('cfg-source').value,serial_port:port,baudrate:connectionBaud(),utc_offset_minutes:Number($('cfg-offset').value),weather:{auto_location:$('cfg-weather').checked,...(!$('cfg-weather').checked?{city_code:$('cfg-city').value}:{})}};await postConfig(payload);activeSerialPort=port;serialChoiceEdited=false;configDirty=false;syncConnectButton();$('save-status').textContent='设置已保存并生效';await update()}catch(err){$('save-status').textContent=err.message}finally{button.disabled=false}};
 let refreshTimer;
-function scheduleRefresh(){clearTimeout(refreshTimer);refreshTimer=setTimeout(async()=>{await update();scheduleRefresh()},document.hidden?10000:1000)}
+let appQuitting=false;
+async function quitApp(){
+  const button=$('quit');
+  if(button.disabled||appQuitting)return;
+  if(configDirty&&!window.confirm('有未保存的设置，退出后将丢弃这些更改。仍要退出吗？'))return;
+  appQuitting=true;button.disabled=true;clearTimeout(refreshTimer);
+  button.textContent='正在退出…';
+  try{
+    const r=await fetch('/api/quit',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}',signal:AbortSignal.timeout(5000)}),result=await r.json();
+    if(!r.ok||!result.ok)throw Error(result.error||'退出失败');
+    $('offline').textContent='软件正在退出，后台同步将停止。可关闭此页面，重新打开应用即可启动。';
+    $('offline').style.display='block';$('health').textContent='正在退出软件';
+    document.querySelector('.dashboard').inert=true;document.querySelector('.head-actions').inert=true;
+  }catch(err){
+    appQuitting=false;button.disabled=programUpdating||programBusy(programStatus);button.textContent='退出软件';
+    $('save-status').textContent='退出失败：'+err.message;scheduleRefresh();
+  }
+}
+$('quit').onclick=quitApp;
+function scheduleRefresh(){clearTimeout(refreshTimer);if(appQuitting)return;refreshTimer=setTimeout(async()=>{await update();scheduleRefresh()},document.hidden?10000:1000)}
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)update();scheduleRefresh()});
 window.addEventListener('resize',()=>{if(lastFrame)paint(lastFrame)});
 loadProgramInfo();loadConfig();update();scheduleRefresh();

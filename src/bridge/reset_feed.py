@@ -52,6 +52,13 @@ def decode_snapshot(data):
             if not 0 < start <= end <= 9999999999:
                 raise ValueError("invalid reset time range")
             event.update(precision=schedule["precision"], **{"from": int(start), "through": int(end)})
+        estimate = raw.get("estimate")
+        if isinstance(estimate, dict) and estimate.get("basis") == "model":
+            start, end = timestamp(estimate.get("from")), timestamp(estimate.get("through"))
+            if 0 < start <= end <= 9999999999:
+                event.update(estimate_from=int(start), estimate_through=int(end))
+                reason = estimate.get("reason")
+                event["estimate_reason"] = reason[:1000] if isinstance(reason, str) else ""
         event["expires_at"] = ((event["confirmed_at"] or event["updated_at"]) + 86400
                                if event["status"] == "confirmed" else
                                event["through"] or event["updated_at"] + 172800)
@@ -170,5 +177,6 @@ def device_event(snapshot):
         return None
     return {key: event[key] for key in (
         "type", "status", "precision", "from", "through", "confirmed_at", "expires_at")
+    } | {key: event[key] for key in ("estimate_from", "estimate_through") if key in event
     } | {"checked_at": int(snapshot["checked_at"]) if snapshot["checked_at"] else None,
          "stale": snapshot["stale"], "key": confirmation_key(event), "seen": False}

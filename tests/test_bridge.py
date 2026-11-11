@@ -14,8 +14,8 @@ from http.server import ThreadingHTTPServer
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from bridge.app import Bridge, Canvas, handler_for, load_config
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from bridge.app import Bridge, Canvas, create_runtime, handler_for, load_config
 from bridge.serial_link import SerialLink
 from bridge.sources import LogObserver, quota_error_message
 from bridge.live_renderer import LiveRenderer
@@ -40,6 +40,133 @@ class BridgeTests(unittest.TestCase):
     def test_update_browser_status_and_lightweight_polling(self):
         subprocess.run([shutil.which('node'), str(Path(__file__).with_name('test_update_ui.js'))],
                        check=True, capture_output=True, text=True)
+
+    @unittest.skipUnless(shutil.which('node'), 'Node.js for browser state checks')
+    def test_launch_at_login_browser_state(self):
+        subprocess.run([shutil.which('node'), str(Path(__file__).with_name('test_login_ui.js'))],
+                       check=True, capture_output=True, text=True)
+
+    @unittest.skipUnless(shutil.which('node'), 'Node.js for browser state checks')
+    def test_quit_browser_state(self):
+        subprocess.run([shutil.which('node'), str(Path(__file__).with_name('test_quit_ui.js'))],
+                       check=True, capture_output=True, text=True)
+
+    def test_quit_api_validates_requests_and_only_dispatches_once(self):
+        dispatched = threading.Event()
+        callback = self.bridge.on_quit = Mock(side_effect=dispatched.set)
+        self.bridge.config['show_menu_bar_icon'] = False
+        server = ThreadingHTTPServer(('127.0.0.1', 0), handler_for(self.bridge))
+        worker = threading.Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        try:
+            url = 'http://127.0.0.1:%d/api/quit' % server.server_port
+            for body, content_type, status in ((b'{}', 'text/plain', 415),
+                    (b'[]', 'application/json', 400), (b'null', 'application/json', 400),
+                    (b'{"extra":true}', 'application/json', 400),
+                    (b'broken', 'application/json', 400),
+                    (b' '*129, 'application/json', 400)):
+                with self.subTest(body=body), self.assertRaises(HTTPError) as caught:
+                    urlopen(Request(url, data=body, headers={'Content-Type': content_type}))
+                self.assertEqual(caught.exception.code, status)
+                caught.exception.close()
+            with self.assertRaises(HTTPError) as caught:
+                urlopen(url)
+            self.assertEqual(caught.exception.code, 404)
+            caught.exception.close()
+            with self.bridge.program_update_lock:
+                with self.assertRaises(HTTPError) as caught:
+                    urlopen(Request(url, data=b'{}', headers={'Content-Type': 'application/json'}))
+                self.assertEqual(caught.exception.code, 409)
+                caught.exception.close()
+            callback.assert_not_called()
+            self.assertFalse(self.bridge.quit_requested.is_set())
+            for _ in range(2):
+                with urlopen(Request(url, data=b'{}', headers={'Content-Type': 'application/json'})) as response:
+                    self.assertEqual(json.load(response), {'ok': True})
+            self.assertTrue(dispatched.wait(timeout=1))
+            callback.assert_called_once_with()
+            self.assertTrue(self.bridge.quit_requested.is_set())
+            with patch.object(self.bridge, '_update_device_program') as upload, \
+                 self.assertRaisesRegex(RuntimeError, '正在退出'):
+                self.bridge.update_device_program(source_bytes=b'print(1)')
+            upload.assert_not_called()
+            self.assertFalse(self.bridge.config['show_menu_bar_icon'])
+            self.assertFalse(self.bridge.config_path.exists())
+        finally:
+            server.shutdown(); server.server_close(); worker.join(timeout=2)
+
+    def test_cli_quit_returns_response_and_stops_without_deadlock(self):
+        with patch('bridge.app.ThreadingHTTPServer', side_effect=lambda address, handler:
+                   ThreadingHTTPServer((address[0], 0), handler)):
+            bridge, server, _ = create_runtime(self.bridge.config_path,
+                                              overrides={'source': 'demo', 'serial_port': ''})
+        worker = threading.Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        try:
+            request = Request('http://127.0.0.1:%d/api/quit' % server.server_port,
+                              data=b'{}', headers={'Content-Type': 'application/json'})
+            with urlopen(request, timeout=3) as response:
+                self.assertEqual(json.load(response), {'ok': True})
+            worker.join(timeout=2)
+            self.assertFalse(worker.is_alive())
+        finally:
+            server.shutdown(); server.server_close(); bridge.close()
+
+    def test_launch_at_login_api_shares_state_without_serial_or_config_changes(self):
+        enabled = False
+        def set_enabled(value):
+            nonlocal enabled
+            enabled = value
+            return enabled
+        self.bridge.get_launch_at_login = lambda: enabled
+        self.bridge.set_launch_at_login = set_enabled
+        self.bridge.config['show_menu_bar_icon'] = False
+        server = ThreadingHTTPServer(('127.0.0.1', 0), handler_for(self.bridge))
+        worker = threading.Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        try:
+            base = 'http://127.0.0.1:%d' % server.server_port
+            with patch.object(self.bridge, 'reconfigure') as reconfigure:
+                for value in (True, False):
+                    request = Request(base+'/api/launch-at-login',
+                                      data=json.dumps({'enabled': value}).encode(),
+                                      headers={'Content-Type': 'application/json'})
+                    with urlopen(request) as response:
+                        self.assertEqual(json.load(response), {'ok': True, 'launch_at_login': value})
+                    with urlopen(base+'/api/config') as response:
+                        self.assertEqual(json.load(response)['launch_at_login'], value)
+                    with urlopen(base+'/api/state?preview=0') as response:
+                        state = json.load(response)
+                    self.assertEqual(state['launch_at_login'], value)
+                    self.assertFalse(state['show_menu_bar_icon'])
+                reconfigure.assert_not_called()
+            for body in ({'enabled': 'false'}, {'enabled': 1}, {'enabled': None},
+                         {}, [], {'enabled': True, 'path': '/tmp/other.plist'}):
+                with self.subTest(body=body), self.assertRaises(HTTPError) as caught:
+                    urlopen(Request(base+'/api/launch-at-login', data=json.dumps(body).encode(),
+                                    headers={'Content-Type': 'application/json'}))
+                self.assertEqual(caught.exception.code, 400)
+                caught.exception.close()
+            self.assertFalse(enabled)
+            self.bridge.set_launch_at_login = Mock(side_effect=PermissionError('read-only'))
+            with self.assertRaises(HTTPError) as caught:
+                urlopen(Request(base+'/api/launch-at-login', data=b'{"enabled":true}',
+                                headers={'Content-Type': 'application/json'}))
+            self.assertEqual(caught.exception.code, 500)
+            self.assertIn('read-only', json.load(caught.exception)['error'])
+            caught.exception.close()
+            self.bridge.set_launch_at_login = None
+            self.bridge.get_launch_at_login = None
+            self.assertIsNone(self.bridge.config_view()['launch_at_login'])
+            with self.assertRaises(HTTPError) as caught:
+                urlopen(Request(base+'/api/launch-at-login', data=b'{"enabled":true}',
+                                headers={'Content-Type': 'application/json'}))
+            self.assertEqual(caught.exception.code, 500)
+            self.assertIn('macOS', json.load(caught.exception)['error'])
+            caught.exception.close()
+            self.assertFalse(self.bridge.config_path.exists())
+        finally:
+            server.shutdown(); server.server_close(); worker.join(timeout=2)
 
     def test_update_pauses_sources_preview_and_manual_communication_then_resumes(self):
         self.bridge.config['source'] = 'hybrid'
@@ -148,7 +275,7 @@ class BridgeTests(unittest.TestCase):
                     self.assertNotIn('frame', json.load(response))
                 with urlopen(base+'/api/ports') as response:
                     self.assertEqual(json.load(response), [])
-                for path in ('/api/sync', '/api/device-touch', '/api/bluetooth/connect'):
+                for path in ('/api/sync', '/api/device-touch', '/api/bluetooth/connect', '/api/quit'):
                     with self.assertRaises(HTTPError) as caught:
                         urlopen(Request(base+path, data=b'{}', headers={'Content-Type':'application/json'}))
                     self.assertEqual(caught.exception.code, 409)

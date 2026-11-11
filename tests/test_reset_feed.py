@@ -34,6 +34,26 @@ def response(*events):
 
 
 class ResetFeedTests(unittest.TestCase):
+    def test_model_estimate_is_separate_from_schedule_and_confirmation(self):
+        estimate = dict(basis="model", **{"from": instant(NOW + 4000),
+                        "through": instant(NOW + 5000)}, reason="原话只说周四")
+        raw = event(estimate=estimate)
+        parsed = decode_snapshot(json.dumps({"events": [raw]}))[0]
+        self.assertEqual((parsed["from"], parsed["through"]), (NOW + 3600, NOW + 7200))
+        self.assertEqual(parsed["status"], "announced")
+        self.assertEqual(parsed["expires_at"], NOW + 7200)
+        summary = device_event(dict(event=parsed, checked_at=NOW, stale=False))
+        self.assertEqual((summary["estimate_from"], summary["estimate_through"]),
+                         (NOW + 4000, NOW + 5000))
+        self.assertNotIn("estimate_reason", summary)
+        for invalid in (None, [], dict(estimate, basis="unknown"),
+                        dict(estimate, **{"from": "bad"}),
+                        dict(estimate, through=instant(NOW))):
+            with self.subTest(estimate=invalid):
+                parsed = decode_snapshot(json.dumps({"events": [event(estimate=invalid)]}))[0]
+                self.assertNotIn("estimate_from", parsed)
+                self.assertEqual(parsed["status"], "announced")
+
     def test_confirmation_identity_survives_refresh_but_changes_for_a_new_confirmation(self):
         raw = event(status="confirmed", confirmedAt=instant(NOW), schedule=None)
         first = decode_snapshot(json.dumps({"events": [raw]}))[0]

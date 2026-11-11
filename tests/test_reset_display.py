@@ -9,7 +9,7 @@ from http.server import ThreadingHTTPServer
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-from bridge.app import Bridge, RESET_HITBOX, handler_for, load_config
+from bridge.app import Bridge, Canvas as PreviewCanvas, RESET_HITBOX, handler_for, load_config
 from bridge.device_support.protocol import decode, valid_reset
 from bridge.reset_feed import decode_snapshot
 from test_device_info import ns
@@ -92,7 +92,7 @@ class ResetDisplayTests(unittest.TestCase):
         p["reset"]["precision"] = "deadline"
         self.assertEqual(display.reset_message(p, NOW)["badge"], "发卡2h00m")
         p["reset"]["precision"] = "date"
-        self.assertIn("/", display.reset_message(p, NOW)["badge"])
+        self.assertEqual(display.reset_message(p, NOW)["badge"], "发卡预告")
         self.assertIn("仅公布日期", display.reset_message(p, NOW)["relative"])
         p["reset"].update(precision=None, **{"from": None, "through": None})
         self.assertEqual(display.reset_message(p, NOW)["badge"], "发卡待定")
@@ -107,6 +107,38 @@ class ResetDisplayTests(unittest.TestCase):
         self.assertEqual(message["badge"], "发卡1h00m")
         self.assertTrue(message["stale"])
         self.assertEqual(message["color"], ns["MUTED"])
+
+    def test_estimate_is_labeled_and_never_confirms_or_changes_home_date_badge(self):
+        labels = []
+        class Capture(ns["EmbeddedDisplay"]):
+            def text(self, x, y, value, color=ns["WHITE"], scale=1, **kwargs):
+                if 64 <= y < 208:
+                    labels.append(str(value))
+                    bank = ns["SMOOTH_FONTS"][str(int(12 * scale))]
+                    for char in str(value):
+                        self_test.assertIn(char, bank)
+                    self_test.assertGreaterEqual(x, 16)
+                    self_test.assertLessEqual(x + self.text_width(value, scale), 304)
+                return super().text(x, y, value, color, scale=scale, **kwargs)
+        self_test = self
+        display = Capture(Canvas())
+        for kind in ("reset_credit", "direct_reset"):
+            p = packet()
+            p["reset"].update(type=kind, precision="date", estimate_from=NOW + 4000,
+                              estimate_through=NOW + 5000)
+            badge = "发卡预告" if kind == "reset_credit" else "重置预告"
+            self.assertEqual(display.reset_message(p, NOW)["badge"], badge)
+            for end in (NOW + 5000, NOW + 90000):
+                p["reset"]["estimate_through"] = end
+                labels.clear(); display.render_reset(p, NOW)
+                self.assertTrue(labels[0].startswith("预告日期"))
+                self.assertEqual(labels[1], "模型推算")
+                self.assertIn("-", labels[2])
+            self.assertEqual(display.reset_message(p, NOW + 5100)["badge"], badge)
+            p["reset"].update(status="confirmed", confirmed_at=NOW)
+            labels.clear(); display.render_reset(p, NOW)
+            self.assertNotIn("模型推算", labels)
+            self.assertEqual(labels[2], "确认状态由消息源提供")
 
     def test_details_share_settings_back_button_and_update_connection_dot(self):
         p = packet()
@@ -123,6 +155,19 @@ class ResetDisplayTests(unittest.TestCase):
                              ns["GREEN"] if online else ns["RED"])
             expected = Canvas()
             ns["EmbeddedDisplay"](expected).render_reset(p, online=online)
+            self.assertEqual(canvas.image.tobytes(), expected.image.tobytes())
+
+    def test_model_estimate_changes_repaint_details_without_changing_checked_time(self):
+        p = packet()
+        p["reset"].update(precision="date")
+        canvas = Canvas()
+        display = ns["EmbeddedDisplay"](canvas)
+        for start, end in ((None, None), (NOW + 4000, NOW + 5000),
+                           (NOW + 6000, NOW + 7000), (None, None)):
+            p["reset"].update(estimate_from=start, estimate_through=end)
+            display.render_reset(p, NOW, live=True)
+            expected = Canvas()
+            ns["EmbeddedDisplay"](expected).render_reset(p, NOW)
             self.assertEqual(canvas.image.tobytes(), expected.image.tobytes())
 
     def test_details_center_each_message_row_and_keep_only_source_footer(self):
@@ -313,6 +358,14 @@ class ResetDisplayTests(unittest.TestCase):
                            ("key", "invalid"), ("key", "z" * 32), ("seen", "false")):
             bad = copy.deepcopy(p)
             bad["reset"][key] = value
+            self.assertFalse(valid_reset(bad["reset"]))
+            self.assertFalse(ns["SerialStateReceiver"].valid(bad))
+            self.assertIsNone(decode(json.dumps(bad).encode()))
+        for changes in ({"estimate_from": NOW}, {"estimate_through": NOW},
+                        {"estimate_from": True, "estimate_through": NOW},
+                        {"estimate_from": NOW + 2, "estimate_through": NOW}):
+            bad = copy.deepcopy(p)
+            bad["reset"].update(changes)
             self.assertFalse(valid_reset(bad["reset"]))
             self.assertFalse(ns["SerialStateReceiver"].valid(bad))
             self.assertIsNone(decode(json.dumps(bad).encode()))
@@ -612,11 +665,54 @@ class ResetBridgeTests(unittest.TestCase):
                dict(scheduled, type="bad"), dict(scheduled, precision="bad"),
                dict(scheduled, **{"from": True}), dict(scheduled, through=NOW),
                dict(scheduled, through=float("inf")),
+               dict(scheduled, estimate_from=NOW + 4000),
+               dict(scheduled, estimate_through=NOW + 5000),
+               dict(scheduled, estimate_from=True, estimate_through=NOW + 5000),
+               dict(scheduled, estimate_from=NOW + 5000, estimate_through=NOW + 4000),
+               dict(scheduled, estimate_from=NOW, estimate_through=float("inf")),
+               dict(mode="confirmed", type="reset_credit", confirmed_at=NOW,
+                    estimate_from=NOW + 4000, estimate_through=NOW + 5000),
                dict(mode="confirmed", type="reset_credit", confirmed_at=None)]
         for request in bad:
             with self.subTest(request=request), self.assertRaises(ValueError):
                 self.bridge.set_reset_preview(request)
             self.assertEqual(self.bridge.read()["reset_preview"], before["reset_preview"])
+
+    def test_model_estimate_preview_matches_live_rendering_without_changing_device_data(self):
+        with patch("bridge.app.time.time", return_value=NOW):
+            self.bridge.tick(send=False, poll=False)
+            before = self.bridge.read()
+            payload = dict(mode="announced", type="reset_credit", precision="date",
+                           **{"from": NOW + 3600, "through": NOW + 90000},
+                           estimate_from=NOW + 4000, estimate_through=NOW + 5000,
+                           page="reset")
+            with patch.object(self.bridge.link, "exchange", side_effect=lambda p, *args: p) as send:
+                simulated = self.bridge.set_reset_preview(payload)
+                send.assert_not_called()
+                self.assertEqual(simulated["packet"], before["packet"])
+                self.assertEqual(simulated["reset_news"], before["reset_news"])
+                event = simulated["reset_preview"]["event"]
+                self.assertEqual(event["estimate_from"], NOW + 4000)
+                canvas = PreviewCanvas()
+                expected = ns["EmbeddedDisplay"](canvas)
+                expected.render_reset(dict(before["packet"], reset=event),
+                                      online=before["serial"]["connected"])
+                self.assertEqual(simulated["frame"], canvas.ops)
+                self.bridge.tick(poll=False)
+                self.assertNotIn("estimate_from", send.call_args.args[0]["reset"])
+            payload.update(estimate_from=NOW + 6000, estimate_through=NOW + 7000)
+            changed = self.bridge.set_reset_preview(payload)
+            self.assertNotEqual(changed["frame_version"], simulated["frame_version"])
+            payload.pop("estimate_from"); payload.pop("estimate_through")
+            without = self.bridge.set_reset_preview(payload)
+            self.assertNotIn("estimate_from", without["reset_preview"]["event"])
+            self.assertNotEqual(without["frame_version"], changed["frame_version"])
+            confirmed = self.bridge.set_reset_preview(dict(mode="confirmed", type="reset_credit",
+                                                          confirmed_at=NOW, page="reset"))
+            self.assertNotIn("estimate_from", confirmed["reset_preview"]["event"])
+            restored = self.bridge.set_reset_preview({"mode": "live"})
+            self.assertEqual(restored["reset_preview"]["mode"], "live")
+            self.assertEqual(restored["packet"]["reset"], before["packet"]["reset"])
 
     def test_content_preview_http_validation_and_hidden_preview_state(self):
         server = ThreadingHTTPServer(("127.0.0.1", 0), handler_for(self.bridge))

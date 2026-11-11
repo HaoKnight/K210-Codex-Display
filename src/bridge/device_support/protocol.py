@@ -47,11 +47,16 @@ def valid_reset(reset):
             or not valid_reset_key(reset.get("key", ""))
             or not isinstance(reset.get("seen", False), bool)):
         return False
-    for key in ("from", "through", "confirmed_at", "checked_at", "expires_at"):
+    for key in ("from", "through", "confirmed_at", "checked_at", "expires_at",
+                "estimate_from", "estimate_through"):
         value = reset.get(key)
         if value is not None and (type(value) is not int or not 0 < value <= 9999999999):
             return False
     if reset.get("expires_at") is None:
+        return False
+    estimate_start, estimate_end = reset.get("estimate_from"), reset.get("estimate_through")
+    if (estimate_start is None) != (estimate_end is None) or (
+            estimate_start is not None and estimate_start > estimate_end):
         return False
     start, end = reset.get("from"), reset.get("through")
     return (start is None and end is None and reset.get("precision") is None

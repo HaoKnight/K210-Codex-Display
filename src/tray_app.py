@@ -43,6 +43,7 @@ APP_NAME = "K210 Codex Display Hub"
 BUNDLE_ID = "com.knight.k210-codex-display-hub"
 APP_SUPPORT = Path.home() / "Library" / "Application Support" / APP_NAME
 LAUNCH_AGENT = Path.home() / "Library" / "LaunchAgents" / (BUNDLE_ID + ".plist")
+LOGIN_ITEM_LOCK = threading.Lock()
 DIAGNOSTIC_LOG = APP_SUPPORT / "menu-bar.log"
 DEFAULT_HTTP_PORT = 2100
 LEGACY_HTTP_PORT = 8765
@@ -60,7 +61,7 @@ def resource_path(name):
 
 def user_config_path():
     if not getattr(sys, "frozen", False):
-        return Path(__file__).resolve().parent / "config.local.json"
+        return ROOT / "config.local.json"
     APP_SUPPORT.mkdir(parents=True, exist_ok=True)
     target = APP_SUPPORT / "config.json"
     if not target.exists():
@@ -94,10 +95,32 @@ def launch_arguments():
     return [sys.executable, str(Path(__file__).resolve())]
 
 
+def set_launch_at_login(enabled):
+    if not isinstance(enabled, bool):
+        raise ValueError("开机自启动设置必须为布尔值")
+    with LOGIN_ITEM_LOCK:
+        if enabled:
+            LAUNCH_AGENT.parent.mkdir(parents=True, exist_ok=True)
+            data = {"Label": BUNDLE_ID,
+                    "ProgramArguments": launch_arguments() + ["--background"],
+                    "RunAtLoad": True, "ProcessType": "Interactive"}
+            temporary = LAUNCH_AGENT.with_suffix(".plist.tmp")
+            with temporary.open("wb") as output:
+                plistlib.dump(data, output)
+            os.replace(temporary, LAUNCH_AGENT)
+        else:
+            LAUNCH_AGENT.unlink(missing_ok=True)
+        return LAUNCH_AGENT.exists()
+
+
 class HubRuntime:
-    def __init__(self, on_menu_bar_visibility_changed=None):
+    def __init__(self, on_menu_bar_visibility_changed=None, on_quit=None):
         self.bridge, self.server, self.url = create_runtime(user_config_path())
         self.bridge.on_menu_bar_visibility_changed = on_menu_bar_visibility_changed
+        self.bridge.get_launch_at_login = LAUNCH_AGENT.exists
+        self.bridge.set_launch_at_login = set_launch_at_login
+        if on_quit:
+            self.bridge.on_quit = on_quit
         self.thread = None
 
     def start(self):
@@ -166,7 +189,7 @@ class MenuBarApp(rumps.App):
                      rumps.MenuItem("退出软件", callback=self.quit_app)]
 
         try:
-            self.runtime = HubRuntime(self.menu_bar_visibility_changed)
+            self.runtime = HubRuntime(self.menu_bar_visibility_changed, self.request_quit)
             self.runtime.start()
             self.url = self.runtime.url
             self.lock_file.seek(0)
@@ -231,6 +254,7 @@ class MenuBarApp(rumps.App):
             return json.load(response)
 
     def refresh_status(self, _):
+        self.login_item.state = int(LAUNCH_AGENT.exists())
         while not self.action_results.empty():
             title, state, error = self.action_results.get_nowait()
             self.action_busy = False
@@ -323,20 +347,22 @@ class MenuBarApp(rumps.App):
         self.run_action("重连", self.runtime.bridge.reconnect_serial)
 
     def toggle_login(self, sender):
-        if LAUNCH_AGENT.exists():
-            LAUNCH_AGENT.unlink()
-            sender.state = 0
-            return
-        LAUNCH_AGENT.parent.mkdir(parents=True, exist_ok=True)
-        data = {"Label": BUNDLE_ID, "ProgramArguments": launch_arguments() + ["--background"],
-                "RunAtLoad": True, "ProcessType": "Interactive"}
-        temporary = LAUNCH_AGENT.with_suffix(".plist.tmp")
-        with temporary.open("wb") as output:
-            plistlib.dump(data, output)
-        os.replace(temporary, LAUNCH_AGENT)
-        sender.state = 1
+        try:
+            sender.state = int(set_launch_at_login(not LAUNCH_AGENT.exists()))
+        except OSError as exc:
+            rumps.alert("开机自启动设置失败", str(exc))
+
+    def request_quit(self):
+        # HTTP workers hand native shutdown back to the AppKit main thread.
+        AppHelper.callAfter(self.quit_app, None)
 
     def quit_app(self, _):
+        if self.runtime:
+            try:
+                self.runtime.bridge.prepare_quit()
+            except RuntimeError as exc:
+                rumps.alert("暂时无法退出", str(exc))
+                return
         self.timer.stop()
         if self.runtime:
             self.runtime.stop()

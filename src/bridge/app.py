@@ -27,7 +27,7 @@ if getattr(sys, "frozen", False):
     CANMV_PREVIEW = ROOT / "CanMV_Preview.py"
     K210_PROGRAM = CANMV_PREVIEW
 else:
-    ROOT = Path(__file__).resolve().parents[1]
+    ROOT = Path(__file__).resolve().parents[2]
     CANMV_PREVIEW = ROOT / "K210" / "CanMV_Preview.py"
     K210_PROGRAM = ROOT / "K210" / "main.py"
 
@@ -68,6 +68,10 @@ class Bridge:
         self.config = config
         self.config_path = Path(config_path) if config_path else ROOT / "config.local.json"
         self.on_menu_bar_visibility_changed = None
+        self.get_launch_at_login = None
+        self.set_launch_at_login = None
+        self.on_quit = None
+        self.quit_requested = threading.Event()
         self.stop = threading.Event()
         self.lock = threading.Lock()
         self.tick_lock = threading.Lock()
@@ -511,10 +515,10 @@ class Bridge:
             except Exception as exc:
                 self.renderer.report_render_error(exc)
                 canvas = Canvas()
-                Display(canvas, str(ROOT / "bridge/device_support/font.json")).render(
+                Display(canvas, str(Path(__file__).parent / "device_support/font.json")).render(
                     packet, online=online)
         else:
-            Display(canvas, str(ROOT / "bridge/device_support/font.json")).render(
+            Display(canvas, str(Path(__file__).parent / "device_support/font.json")).render(
                 packet, online=online)
         self.preview_frame = canvas.ops
         self.preview_version = hashlib.sha256(json.dumps(canvas.ops, separators=(",", ":")).encode()).hexdigest()[:20]
@@ -535,6 +539,8 @@ class Bridge:
             state["program_update"] = copy.deepcopy(self.program_update)
             state["sync"] = copy.deepcopy(self.last_sync)
             state["show_menu_bar_icon"] = self.config.get("show_menu_bar_icon", True)
+            state["launch_at_login"] = (self.get_launch_at_login()
+                                        if self.get_launch_at_login else None)
             state["reset_preview"] = copy.deepcopy(self.reset_preview)
             return state
 
@@ -546,6 +552,8 @@ class Bridge:
                   "announced": {"mode", "type", "precision", "from", "through"},
                   "confirmed": {"mode", "type", "confirmed_at"}}
         optional = {"page"} if mode != "live" else set()
+        if mode == "announced":
+            optional.update(("estimate_from", "estimate_through"))
         if (not isinstance(mode, str) or mode not in fields
                 or set(update) - optional != fields[mode]):
             raise ValueError("预览状态或设置项无效")
@@ -559,6 +567,9 @@ class Bridge:
                      "from": update.get("from"), "through": update.get("through"),
                      "confirmed_at": update.get("confirmed_at"),
                      "checked_at": now, "expires_at": now + 172800, "stale": False}
+            if mode == "announced":
+                event.update({key: update[key] for key in ("estimate_from", "estimate_through")
+                              if key in update})
             if (not valid_reset(event) or mode == "confirmed" and event["confirmed_at"] is None):
                 raise ValueError("消息类型、时间精度或时间范围无效")
         with self.lock:
@@ -622,6 +633,8 @@ class Bridge:
         try:
             with self.lock:
                 restarting = self.program_update.get("status") == "restarting"
+            if self.quit_requested.is_set():
+                raise RuntimeError("软件正在退出，无法更新 K210")
             if restarting:
                 raise RuntimeError("正在等待 K210 重启，请等待确认结果")
             return self._update_device_program(
@@ -774,6 +787,7 @@ class Bridge:
                 "baudrate": c["baudrate"], "utc_offset_minutes": c["utc_offset_minutes"],
                 "flip": bool(c.get("flip", False)),
                 "show_menu_bar_icon": c.get("show_menu_bar_icon", True),
+                "launch_at_login": self.get_launch_at_login() if self.get_launch_at_login else None,
                 "reset_news_enabled": c.get("reset_news_enabled", True),
                 "weather": {"enabled": c["weather"]["enabled"],
                             "city": chinese_city_name(c["weather"]["city"]) or "未知城市",
@@ -862,6 +876,18 @@ class Bridge:
         self.reset_wake.set()
         # A flip is a panel-level change: push it to the device right away.
         self.tick(send=flip_changed, poll=False)
+
+    def prepare_quit(self):
+        if not self.program_update_lock.acquire(blocking=False):
+            raise RuntimeError("正在更新 K210，更新完成后才能退出")
+        try:
+            if self.update_active.is_set():
+                raise RuntimeError("正在更新 K210，更新完成后才能退出")
+            first_request = not self.quit_requested.is_set()
+            self.quit_requested.set()
+            return first_request
+        finally:
+            self.program_update_lock.release()
 
     def close(self):
         self.stop.set()
@@ -964,7 +990,7 @@ def handler_for(bridge):
                 }, ensure_ascii=False).encode()
                 mime = "application/json; charset=utf-8"
             elif path == "/":
-                body = (ROOT / "bridge/web/index.html").read_bytes()
+                body = (Path(__file__).parent / "web/index.html").read_bytes()
                 mime = "text/html; charset=utf-8"
             else:
                 self.send_error(404)
@@ -978,6 +1004,58 @@ def handler_for(bridge):
             if bridge.update_active.is_set():
                 self.send_body(409, json.dumps({"ok": False, "error": "正在更新 K210，其他通讯已暂停"},
                                                ensure_ascii=False).encode())
+                return
+            if path == "/api/quit":
+                if self.headers.get_content_type() != "application/json":
+                    self.send_error(415)
+                    return
+                try:
+                    length = int(self.headers.get("Content-Length", "0"))
+                    if not 0 < length <= 128:
+                        raise ValueError("退出请求大小无效")
+                    if json.loads(self.rfile.read(length)) != {}:
+                        raise ValueError("退出请求格式无效")
+                except (ValueError, TypeError) as exc:
+                    self.send_body(400, json.dumps({"ok": False, "error": str(exc)},
+                                                   ensure_ascii=False).encode())
+                    return
+                if bridge.on_quit is None:
+                    self.send_body(503, json.dumps({"ok": False, "error": "当前后台不支持退出操作"},
+                                                   ensure_ascii=False).encode())
+                    return
+                try:
+                    first_request = bridge.prepare_quit()
+                except RuntimeError as exc:
+                    self.send_body(409, json.dumps({"ok": False, "error": str(exc)},
+                                                   ensure_ascii=False).encode())
+                    return
+                self.send_body(200, b'{"ok":true}')
+                if first_request:
+                    bridge.on_quit()
+                return
+            if path == "/api/launch-at-login":
+                if self.headers.get_content_type() != "application/json":
+                    self.send_error(415)
+                    return
+                try:
+                    length = int(self.headers.get("Content-Length", "0"))
+                    if not 0 < length <= 1024:
+                        raise ValueError("开机自启动请求大小无效")
+                    request = json.loads(self.rfile.read(length))
+                    if (not isinstance(request, dict) or set(request) != {"enabled"}
+                            or not isinstance(request["enabled"], bool)):
+                        raise ValueError("开机自启动请求格式无效")
+                    if bridge.set_launch_at_login is None:
+                        raise RuntimeError("请通过 macOS 菜单栏应用启动，以设置开机自启动")
+                    enabled = bridge.set_launch_at_login(request["enabled"])
+                    self.send_body(200, json.dumps({"ok": True, "launch_at_login": enabled},
+                                                   ensure_ascii=False).encode())
+                except (ValueError, TypeError) as exc:
+                    self.send_body(400, json.dumps({"ok": False, "error": str(exc)},
+                                                   ensure_ascii=False).encode())
+                except (OSError, RuntimeError) as exc:
+                    self.send_body(500, json.dumps({"ok": False, "error": str(exc)},
+                                                   ensure_ascii=False).encode())
                 return
             if path == "/api/location-refresh":
                 try:
@@ -1192,6 +1270,7 @@ def create_runtime(config_path=None, overrides=None):
     c, path = runtime_config(config_path, overrides)
     bridge = Bridge(c, path)
     server = ThreadingHTTPServer(("127.0.0.1", c["http_port"]), handler_for(bridge))
+    bridge.on_quit = server.shutdown
     url = "http://127.0.0.1:%d" % c["http_port"]
     return bridge, server, url
 
