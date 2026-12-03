@@ -199,7 +199,7 @@ pre#packet{margin-top:12px;min-height:0;max-height:none;overflow:visible;white-s
 .reset-preview-form [hidden]{display:none}
 @media(max-width:480px){.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.reset-preview-form{grid-template-columns:minmax(0,1fr)}}
 </style>
-<header><div class="brand"><h1>K210 Codex Display Hub</h1><span class="app-version" title="上位机版本">v1.3.1</span><button type="button" class="ghost" id="quit">退出软件</button></div><div class="head-actions"><label class="ghost menu-bar-toggle" for="cfg-login"><span>开机自动启动</span><span class="switch"><input id="cfg-login" type="checkbox" role="switch" disabled><span class="slider"></span></span></label><label class="ghost menu-bar-toggle" for="cfg-menu-bar"><span>显示菜单栏图标</span><span class="switch"><input id="cfg-menu-bar" type="checkbox" role="switch" checked disabled><span class="slider"></span></span></label><button type="button" class="ghost" id="refresh">刷新</button><button type="button" class="primary" id="sync">立即同步</button></div></header>
+<header><div class="brand"><h1>K210 Codex Display Hub</h1><span class="app-version" title="上位机版本">v1.3.2</span><button type="button" class="ghost" id="quit">退出软件</button></div><div class="head-actions"><label class="ghost menu-bar-toggle" for="cfg-login"><span>开机自动启动</span><span class="switch"><input id="cfg-login" type="checkbox" role="switch" disabled><span class="slider"></span></span></label><label class="ghost menu-bar-toggle" for="cfg-menu-bar"><span>显示菜单栏图标</span><span class="switch"><input id="cfg-menu-bar" type="checkbox" role="switch" checked disabled><span class="slider"></span></span></label><button type="button" class="ghost" id="refresh">刷新</button><button type="button" class="primary" id="sync">立即同步</button></div></header>
 <div class="offline" id="offline">上位机服务已断开，当前保留最后收到的画面。</div>
 <main class="dashboard">
   <section class="panel preview-panel">
@@ -358,6 +358,10 @@ function resetTime(value,offset,dayOnly=false){
   const d=new Date((value+offset*60)*1000),pad=n=>String(n).padStart(2,'0');
   return `${pad(d.getUTCMonth()+1)}/${pad(d.getUTCDate())}`+(dayOnly?'':` ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`);
 }
+function resetDuration(seconds){
+  const mins=Math.max(0,Math.ceil(seconds/60)),hours=Math.floor(mins/60);
+  return hours?`${hours}小时${mins%60}分`:`${mins}分`;
+}
 function applyResetNews(s){
   applyResetPreview(s);
   const live=s.reset_news||{enabled:false},preview=s.reset_preview||{mode:'live'},simulating=preview.mode!=='live';
@@ -378,6 +382,8 @@ function applyResetNews(s){
   else{$('reset-original').removeAttribute('href');$('reset-original').removeAttribute('title')}
   if(!enabled||!event)return;
   const confirmed=event.status==='confirmed',credit=event.type==='reset_credit';
+  const estimated=!confirmed&&event.estimate_from!=null&&event.estimate_through!=null;
+  const sourceEstimate=estimated&&event.estimate_basis==='source';
   $('reset-title').textContent=(credit?'重置卡发放':'额度重置')+' · '+(confirmed?'公开确认':'预告')+(simulating?' · 模拟':p.demo?' · 演示':'');
   let timing='时间未确定',relative='等待消息源公布时间';
   if(confirmed){timing=event.confirmed_at?`确认消息记录于 ${resetTime(event.confirmed_at,offset)}`:'最近已确认';relative='确认状态由消息源提供'}
@@ -385,16 +391,18 @@ function applyResetNews(s){
     const start=resetTime(event.from,offset),end=resetTime(event.through,offset),precision=event.precision;
     if(precision==='date'){timing=`预告日期 ${resetTime(event.from,offset,true)}`;const last=resetTime(event.through,offset,true);if(last!==resetTime(event.from,offset,true))timing+=' 至 '+last;relative='仅公布日期，具体时刻未确定'}
     else{
-      const target=precision==='deadline'?event.through:event.from,mins=Math.max(0,Math.ceil((target-p.ts)/60)),hours=Math.floor(mins/60),duration=hours?`${hours}小时${mins%60}分`:`${mins}分`;
-      timing=precision==='deadline'?`预计于 ${end} 前完成`:precision==='exact'?`预计 ${start}`:precision==='approximate'&&event.from===event.through?`预计 ${start} 左右`:`预计 ${start} 至 ${end}`;
-      relative=precision!=='deadline'&&p.ts>=event.from?(precision==='exact'?'预计正在发生':'已进入预计发放时段'):(precision==='deadline'?'距预计截止 ': '距预计开始 ')+duration;
+      const target=precision==='deadline'?event.through:event.from;
+      timing=precision==='deadline'?`${sourceEstimate?'原帖称':'预计于'} ${end} 前完成`:precision==='exact'?`预计 ${start}`:precision==='approximate'&&event.from===event.through?`预计 ${start} 左右`:`预计 ${start} 至 ${end}`;
+      relative=precision!=='deadline'&&p.ts>=event.from?(precision==='exact'?'预计正在发生':'已进入预计发放时段'):(precision==='deadline'?'距预计截止 ': '距预计开始 ')+resetDuration(target-p.ts);
     }
   }
-  const estimated=!confirmed&&event.estimate_from!=null&&event.estimate_through!=null;
   $('reset-estimate').hidden=!estimated;$('reset-estimate-reason').hidden=!estimated;
-  $('reset-estimate').textContent=estimated?`模型预计时段 ${resetTime(event.estimate_from,offset)} 至 ${resetTime(event.estimate_through,offset)}`:'';
-  $('reset-estimate-reason').textContent=estimated?(event.estimate_reason||'模型推算，仅供参考。'):'';
-  if(estimated)relative=simulating?'以下为模拟的模型推算时段':'原帖未明确具体时刻；以下为模型推算';
+  $('reset-estimate').textContent=estimated?`${sourceEstimate?'预计时段':'模型预计时段'} ${resetTime(event.estimate_from,offset)} 至 ${resetTime(event.estimate_through,offset)}`:'';
+  $('reset-estimate-reason').textContent=estimated?(event.estimate_reason||(sourceEstimate?'按原帖时间换算。':'模型推算，仅供参考。')):'';
+  if(sourceEstimate){
+    relative=p.ts<event.estimate_from?'距预计开始 '+resetDuration(event.estimate_from-p.ts)
+      :credit?'已进入预计发卡时段':'已进入预计重置时段';
+  }else if(estimated)relative=simulating?'以下为模拟的模型推算时段':'原帖未明确具体时刻；以下为模型推算';
   $('reset-timing').textContent=timing;$('reset-relative').textContent=relative;$('reset-relative').className='reset-relative '+(confirmed?'green':'amber');
   $('reset-post').textContent=event.text||'';$('reset-post').hidden=!event.text;
 }

@@ -1,4 +1,4 @@
-/* Check source dates and model estimates without touching a device or live feed. */
+/* Check reset dates, source windows and model estimates without a live feed. */
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -54,6 +54,23 @@ assert.match(element('reset-relative').textContent, /具体时刻未确定/);
 state.reset_news.event = null;
 context.applyResetNews(state);
 assert.equal(element('reset-body').hidden, true);
+
+state.reset_news.event = {
+  type: 'direct_reset', status: 'announced', precision: 'deadline',
+  from: seconds('2026-12-03T16:00:00+08:00'), through: seconds('2026-12-03T16:00:00+08:00'),
+  estimate_basis: 'source', estimate_from: seconds('2026-12-02T16:00:00+08:00'),
+  estimate_through: seconds('2026-12-03T17:00:00+08:00'), estimate_reason: '按原帖换算并预留缓冲',
+};
+state.packet.ts = seconds('2026-12-02T15:00:00+08:00');
+context.applyResetNews(state);
+assert.equal(element('reset-relative').textContent, '距预计开始 1小时0分');
+state.packet.ts = seconds('2026-12-03T16:30:00+08:00');
+context.applyResetNews(state);
+assert.equal(element('reset-title').textContent, '额度重置 · 预告');
+assert.equal(element('reset-relative').textContent, '已进入预计重置时段');
+assert.equal(element('reset-timing').textContent, '原帖称 12/03 16:00 前完成');
+assert.equal(element('reset-estimate').textContent, '预计时段 12/02 16:00 至 12/03 17:00');
+assert.equal(element('reset-estimate-reason').textContent, '按原帖换算并预留缓冲');
 
 // Load the actual preview form logic into the same fake DOM.
 Object.assign(context, {resetPreviewActive: false, resetPreviewSaving: false,

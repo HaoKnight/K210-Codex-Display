@@ -1,11 +1,14 @@
 import datetime as dt
+import gzip
 from io import BytesIO
 import json
 import unittest
 from urllib.error import HTTPError, URLError
 from unittest.mock import MagicMock, patch
 
-from bridge.reset_feed import ResetFeed, confirmation_key, current_event, decode_snapshot, device_event
+from bridge.reset_feed import (
+    MAX_SNAPSHOT_BYTES, ResetFeed, confirmation_key, current_event, decode_snapshot, device_event,
+)
 
 NOW = 1793277308
 
@@ -42,6 +45,7 @@ class ResetFeedTests(unittest.TestCase):
         self.assertEqual((parsed["from"], parsed["through"]), (NOW + 3600, NOW + 7200))
         self.assertEqual(parsed["status"], "announced")
         self.assertEqual(parsed["expires_at"], NOW + 7200)
+        self.assertEqual(parsed["estimate_basis"], "model")
         summary = device_event(dict(event=parsed, checked_at=NOW, stale=False))
         self.assertEqual((summary["estimate_from"], summary["estimate_through"]),
                          (NOW + 4000, NOW + 5000))
@@ -53,6 +57,48 @@ class ResetFeedTests(unittest.TestCase):
                 parsed = decode_snapshot(json.dumps({"events": [event(estimate=invalid)]}))[0]
                 self.assertNotIn("estimate_from", parsed)
                 self.assertEqual(parsed["status"], "announced")
+
+    def test_gzip_feed_uses_source_window_without_replacing_original_deadline(self):
+        deadline, start, end = NOW + 7200, NOW + 3600, NOW + 10800
+        raw = event(type="direct_reset",
+                    schedule={"precision": "deadline", "from": instant(deadline), "through": instant(deadline)},
+                    estimate={"basis": "source", "from": instant(start), "through": instant(end),
+                              "reason": "按原帖换算并预留缓冲"})
+        reply = response(raw)
+        reply.read.return_value = gzip.compress(reply.read.return_value)
+        reply.headers["Content-Encoding"] = "gzip"
+        feed = ResetFeed()
+        with patch("bridge.reset_feed.urlopen", return_value=reply) as fetch:
+            self.assertIsNone(feed.refresh(now=NOW))
+        self.assertEqual(fetch.call_args.args[0].get_header("Accept-encoding"), "gzip")
+        snapshot = feed.snapshot(deadline + 1)
+        parsed = snapshot["event"]
+        self.assertEqual((parsed["precision"], parsed["through"]), ("deadline", deadline))
+        self.assertEqual(parsed["estimate_basis"], "source")
+        self.assertEqual((parsed["estimate_from"], parsed["estimate_through"]), (start, end))
+        self.assertEqual(parsed["expires_at"], end)
+        summary = device_event(snapshot)
+        self.assertEqual((summary["precision"], summary["from"], summary["through"]),
+                         ("window", start, end))
+        self.assertEqual(summary["status"], "announced")
+        self.assertNotIn("estimate_from", summary)
+        self.assertIsNotNone(feed.snapshot(end)["event"])
+        self.assertIsNone(feed.snapshot(end + 1)["event"])
+
+    def test_invalid_or_oversized_gzip_keeps_previous_snapshot(self):
+        feed = ResetFeed()
+        broken = response()
+        broken.headers["Content-Encoding"] = "gzip"
+        with patch("bridge.reset_feed.urlopen", return_value=response(event())):
+            self.assertIsNone(feed.refresh(now=NOW))
+        for index, payload in enumerate((gzip.compress(b"{}")[:-1], gzip.compress(b" " * (MAX_SNAPSHOT_BYTES + 1)))):
+            with self.subTest(index=index), patch("bridge.reset_feed.urlopen", return_value=broken):
+                broken.read.return_value = payload
+                now = NOW + (index + 1) * 60
+                self.assertEqual(feed.refresh(force=True, now=now), "重置消息数据无效")
+                snapshot = feed.snapshot(now)
+                self.assertEqual(snapshot["checked_at"], NOW)
+                self.assertEqual(snapshot["event"]["id"], "forecast")
 
     def test_confirmation_identity_survives_refresh_but_changes_for_a_new_confirmation(self):
         raw = event(status="confirmed", confirmedAt=instant(NOW), schedule=None)
